@@ -7,8 +7,33 @@ uses
 const NOME_SERVICO = 'ServiceEmailAguia';
 var Parar: Boolean = False; Arquivo: string; UmaVez, SomenteConferir: Boolean;
 {$IFDEF UNIX}
-procedure Sinal(N: CInt); cdecl;
-begin Parar := True; end;
+{ Sinais de parada sem tratador assincrono. A libfbclient instala o proprio
+  tratador de SIGTERM/SIGINT no primeiro attach e chama fb_shutdown, que
+  derruba a conexao em corrida com a parada: o processo saia com
+  EIBDatabaseError no Close (status 217). SIGTERM e SIGINT ficam bloqueados
+  em todas as threads desde o inicio (as criadas depois, inclusive as da
+  libfbclient, herdam a mascara) e uma thread propria os recebe por sigwait.
+  Mesma correcao do Middleware (856e9a8). }
+function sigwait(ASet: PSigSet; ASignal: pcint): cint; cdecl; external 'c' name 'sigwait';
+var SinaisParada: TSigSet;
+function EsperarSinal(AParametro: Pointer): PtrInt;
+var Recebido: cint;
+begin
+  Result := 0;
+  repeat
+    Recebido := 0;
+    if sigwait(@SinaisParada, @Recebido) <> 0 then Continue;
+  until (Recebido = SIGTERM) or (Recebido = SIGINT);
+  Parar := True;
+end;
+procedure BloquearSinaisParada;
+begin
+  fpSigEmptySet(SinaisParada);
+  fpSigAddSet(SinaisParada, SIGTERM);
+  fpSigAddSet(SinaisParada, SIGINT);
+  if fpSigProcMask(SIG_BLOCK, @SinaisParada, nil) <> 0 then
+    raise Exception.Create('Nao foi possivel bloquear os sinais de parada.');
+end;
 {$ENDIF}
 procedure Log(const Texto: string);
 begin LogEscrever(FormatDateTime('yyyy-mm-dd hh:nn:ss', Now) + ' ' + Texto); end;
@@ -83,6 +108,6 @@ begin
     if ParamStr(K) = '--verificar' then SomenteConferir := True;
   end;
   LogConfigurar(Arquivo,'email');
-  {$IFDEF UNIX}FpSignal(SIGTERM,@Sinal); FpSignal(SIGINT,@Sinal);{$ENDIF}
+  {$IFDEF UNIX}BloquearSinaisParada; BeginThread(@EsperarSinal, nil);{$ENDIF}
   Rodar(NOME_SERVICO,Trabalhar,@Parar);
 end.

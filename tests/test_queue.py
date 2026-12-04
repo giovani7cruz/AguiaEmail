@@ -233,6 +233,35 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
+    @unittest.skipIf(WIN, 'SIGTERM e a libfbclient: so Linux')
+    def test_sigterm_stops_cleanly_with_open_connection(self):
+        # A libfbclient instalava o proprio tratador de SIGTERM e derrubava a
+        # conexao em corrida com a parada: saia com EIBDatabaseError (217).
+        import signal, time
+        for _ in range(3):
+            proc = subprocess.Popen([str(EXE), str(self.ini)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, encoding='utf-8', errors='replace')
+            lines = []
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                line = proc.stdout.readline()
+                if not line:
+                    break
+                lines.append(line)
+                if 'conectado ao banco' in line:
+                    break
+            self.assertTrue(any('conectado ao banco' in l for l in lines), ''.join(lines))
+            time.sleep(0.5)
+            proc.send_signal(signal.SIGTERM)
+            try:
+                rest, _ = proc.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                self.fail('nao parou com SIGTERM: ' + ''.join(lines))
+            output = ''.join(lines) + rest
+            self.assertEqual(proc.returncode, 0, output)
+            self.assertNotRegex(output, '(?i)exception|EIBDatabaseError', output)
+
     def test_nfse_utf8_attachments_accepted_and_no_resend(self):
         self.enqueue()
         self.sink.drop_quit = True
