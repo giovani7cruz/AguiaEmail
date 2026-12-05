@@ -181,7 +181,7 @@ class QueueTest(unittest.TestCase):
                  "INSERT INTO NFSE VALUES (81,1,2,'787','<NFSe>Serviço José</NFSe>',0);\n"
                  "INSERT INTO NFSE_DANFSE VALUES (81,CAST('%PDF-1.7 teste' AS BLOB));\n"
                  "INSERT INTO CONTARECEBER VALUES (7,1,100,0,4,0);\n"
-                 "INSERT INTO BOLETO_EMISSAO VALUES (123,1,1,7,4,2,CAST('%PDF-1.7 boleto' AS BLOB));\n")
+                 "INSERT INTO BOLETO_EMISSAO VALUES (123,1,2,7,4,2,CAST('%PDF-1.7 boleto' AS BLOB));\n")
         library = 'ClientLibrary=C:/Program Files/Firebird/Firebird_5_0/fbclient.dll\n' if WIN else ''
         password = '' if SERVER else 'Senha=fixture\n'
         self.ini.write_text(f'[BANCO]\nBanco={self.connection}\nUsuario={DBUSER}\n{password}{library}[EMAIL]\nCA={self.cert.as_posix()}\nTimeout=1500\nLimite=10\n', encoding='utf-8')
@@ -324,13 +324,21 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(count.strip(), '1')
         self.assertEqual(self.sink.messages, [])
 
-    def test_boleto_and_legacy_flag(self):
+    def test_boleto_issued_by_another_user_and_legacy_flag(self):
         self.enqueue('boleto')
         self.worker()
         self.assertEqual(self.state(), 'sent')
         message = BytesParser(policy=email.policy.default).parsebytes(self.sink.messages[0])
         self.assertEqual(next(message.iter_attachments()).get_filename(), 'boleto-7.pdf')
         self.assertIn('1', self.sql('SET HEADING OFF; SELECT EMAIL_ENVIADO FROM CONTARECEBER WHERE INTERNAL_COD=7;').stdout)
+
+    def test_boleto_of_another_title_is_never_sent(self):
+        self.sql("INSERT INTO CONTARECEBER VALUES (8,1,100,0,4,0);")
+        self.enqueue('boleto')
+        self.sql("UPDATE EMAIL_ENVIO SET DOCUMENTO_ID=8, ATIVO='boleto:8' WHERE INTERNAL_COD=1;")
+        self.worker()
+        self.assertEqual(self.state(), 'failed')
+        self.assertEqual(self.sink.messages, [])
 
     def test_uncertain_data_is_never_resent_after_restart(self):
         self.enqueue()

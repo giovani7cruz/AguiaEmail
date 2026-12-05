@@ -148,13 +148,13 @@ begin
       'WHERE N.INTERNAL_COD=:ID AND N.COD_EMPRESA=:E')
   else
     R := Q('SELECT B.SITUACAO AS STATUS, B.PDF FROM BOLETO_EMISSAO B JOIN CONTARECEBER R ON R.INTERNAL_COD=B.COD_CONTAREC ' +
-      'WHERE B.INTERNAL_COD=:ID AND B.COD_EMPRESA=:E AND B.COD_USUARIO=:U AND R.COD_EMPRESA=:E ' +
+      'WHERE B.INTERNAL_COD=:ID AND B.COD_EMPRESA=:E AND B.COD_CONTAREC=:D AND R.COD_EMPRESA=:E ' +
       'AND R.SALDO>0 AND COALESCE(R.BANCO_BAIXADO,0)=0 AND R.COD_CONTACORRENTE=B.COD_CONTACORRENTE');
   try
     R.ParamByName('ID').AsLargeInt := T.Origem; R.ParamByName('E').AsInteger := T.Empresa;
-    if T.Tipo = 'boleto' then R.ParamByName('U').AsInteger := T.Usuario;
+    if T.Tipo = 'boleto' then R.ParamByName('D').AsLargeInt := T.Documento;
     R.Open;
-    if R.Eof then raise EEmail.Create('Documento indisponivel para envio nesta empresa e usuario.');
+    if R.Eof then raise EEmail.Create('Documento indisponivel para envio nesta empresa (titulo, emissao ou PDF nao conferem).');
     Status := R.FieldByName('STATUS').AsInteger;
     if Status = 3 then raise EEmail.Create('Documento cancelado ou emissao rejeitada.');
     if Status <> 2 then
