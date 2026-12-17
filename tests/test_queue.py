@@ -33,6 +33,8 @@ class Smtp(socketserver.ThreadingTCPServer):
         self.context.load_cert_chain(cert, key)
         self.messages = []
         self.commands = []
+        self.recipients = []
+        self.reject_recipient = None
         self.errors = []
         self.auths = 0
         self.tls = True
@@ -83,6 +85,12 @@ class Handler(socketserver.StreamRequestHandler):
                     assert base64.b64decode(line.split()[2]) == b'\x00smtp-test\x00test-secret'
                     send('235 authenticated')
                 elif verb in [b'MAIL', b'RCPT', b'RSET']:
+                    if verb == b'RCPT':
+                        address = line.decode('ascii').strip().split(':', 1)[1].strip().strip('<>').lower()
+                        self.server.recipients.append(address)
+                        if address == self.server.reject_recipient:
+                            send('550 rejected')
+                            continue
                     if verb == b'RCPT' and self.server.before_recipient:
                         self.server.before_recipient()
                     send('250 ok')
@@ -289,6 +297,46 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(attachments['danfe-579.pdf'], b'%PDF-1.7 DANFE')
         self.assertEqual(attachments['nfe.xml'].decode('utf-8'), '<nfeProc>NF-e José</nfeProc>')
         self.assertIn('1', self.sql('SET HEADING OFF; SELECT ENVIADO_EMAIL FROM NFE_DADOS WHERE COD_NOTAFISCAL=579;').stdout)
+
+    def add_copies_column(self):
+        migration = MIGRATION.with_name('000679.aad').read_text(encoding='utf-8-sig')
+        for _ in range(2):
+            self.sql(migration)
+
+    def test_nfe_copies_envelope_header_and_heartbeat(self):
+        self.add_copies_column()
+        self.enqueue('nfe')
+        self.sql("UPDATE EMAIL_ENVIO SET COPIAS='one@example.com;ONE@example.com;CLIENTE@example.com;two@example.com';")
+        self.worker()
+        self.assertEqual(self.state(), 'sent')
+        self.assertEqual(self.sink.recipients, ['cliente@example.com', 'one@example.com', 'two@example.com'])
+        message = BytesParser(policy=email.policy.default).parsebytes(self.sink.messages[0])
+        self.assertEqual([a.addr_spec for a in message['Cc'].addresses], ['one@example.com', 'two@example.com'])
+        self.assertIn('1.2-nfe-cc', self.sql('SET HEADING OFF; SELECT VERSAO FROM EMAIL_SERVICO;').stdout)
+
+    def test_nfe_copy_rejected_before_data(self):
+        self.add_copies_column()
+        self.enqueue('nfe')
+        self.sql("UPDATE EMAIL_ENVIO SET COPIAS='one@example.com;two@example.com';")
+        self.sink.reject_recipient = 'two@example.com'
+        self.worker()
+        self.assertEqual(self.state(), 'failed')
+        self.assertNotIn('DATA', self.sink.commands)
+        self.assertEqual(self.sink.messages, [])
+
+    def test_invalid_copy_refused(self):
+        self.add_copies_column()
+        self.enqueue('nfe')
+        self.sql("UPDATE EMAIL_ENVIO SET COPIAS='one@example.com;bad address';")
+        self.worker()
+        self.assertEqual(self.state(), 'failed')
+        self.assertEqual(self.sink.messages, [])
+
+    def test_legacy_schema_heartbeat(self):
+        self.enqueue('nfe')
+        self.worker()
+        self.assertEqual(self.state(), 'sent')
+        self.assertIn('1.1-nfe', self.sql('SET HEADING OFF; SELECT VERSAO FROM EMAIL_SERVICO;').stdout)
 
     @unittest.skipUnless(SERVER, 'Revalidacao concorrente exige Firebird servidor; embedded e exclusivo.')
     def test_nfe_cancelled_before_data(self):

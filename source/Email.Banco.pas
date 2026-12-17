@@ -51,11 +51,13 @@ begin
   Tx.StartTransaction;
 end;
 procedure TEmailBanco.Pulso;
-var R: TSQLQuery;
+var R: TSQLQuery; Versao: string;
 begin
   Iniciar;
-  R := Q('UPDATE OR INSERT INTO EMAIL_SERVICO (INTERNAL_COD,VERSAO,ATUALIZADO_EM) VALUES (1,''1.1-nfe'',CURRENT_TIMESTAMP) MATCHING(INTERNAL_COD)');
-  try R.ExecSQL; Tx.Commit; finally R.Free; end;
+  R := Q('SELECT COUNT(*) FROM RDB$RELATION_FIELDS WHERE RDB$RELATION_NAME=''EMAIL_ENVIO'' AND RDB$FIELD_NAME=''COPIAS''');
+  try R.Open; if R.Fields[0].AsInteger > 0 then Versao := '1.2-nfe-cc' else Versao := '1.1-nfe'; finally R.Free; end;
+  R := Q('UPDATE OR INSERT INTO EMAIL_SERVICO (INTERNAL_COD,VERSAO,ATUALIZADO_EM) VALUES (1,:V,CURRENT_TIMESTAMP) MATCHING(INTERNAL_COD)');
+  try R.ParamByName('V').AsString := Versao; R.ExecSQL; Tx.Commit; finally R.Free; end;
 end;
 procedure TEmailBanco.Recuperar;
 var R: TSQLQuery;
@@ -104,7 +106,9 @@ begin
     T.Conta := R.FieldByName('COD_EMAIL').AsInteger; T.Tipo := R.FieldByName('TIPO').AsString;
     T.Origem := R.FieldByName('ORIGEM_ID').AsLargeInt; T.Documento := R.FieldByName('DOCUMENTO_ID').AsLargeInt;
     T.Chave := R.FieldByName('CHAVE').AsString; T.Remetente := R.FieldByName('REMETENTE').AsString;
-    T.Destinatario := R.FieldByName('DESTINATARIO').AsString; T.Assunto := R.FieldByName('ASSUNTO').AsString;
+    T.Destinatario := R.FieldByName('DESTINATARIO').AsString;
+    if R.FindField('COPIAS') <> nil then T.Copias := R.FieldByName('COPIAS').AsString;
+    T.Assunto := R.FieldByName('ASSUNTO').AsString;
     T.Texto := R.FieldByName('CORPO_TEXTO').AsString; T.Html := R.FieldByName('CORPO_HTML').AsString;
     T.Xml := R.FieldByName('XML_FISCAL').AsString; T.Criado := R.FieldByName('CRIADO_EM').AsDateTime;
     R.Close; Tx.Commit;

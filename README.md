@@ -104,3 +104,12 @@ historico do usuario. Nenhum envio automatico foi acrescentado a autorizacao.
 Testes: 000660 aplicado duas vezes em cada banco descartavel; anexos UTF-8,
 nota cancelada, empresa incorreta e DANFE ausente. Revalidacao concorrente
 durante o SMTP exige AGUIA_TEST_SERVER; o Firebird embedded e exclusivo.
+
+## Cópias de NF-e
+
+O script estrutural 000679 acrescenta EMAIL_ENVIO.COPIAS, lista ASCII separada
+por ponto e vírgula. Com a coluna, o heartbeat é 1.2-nfe-cc; sem ela permanece
+1.1-nfe e os bancos antigos continuam funcionando. Somente NF-e aceita cópias.
+Os endereços são validados e deduplicados, inclusive em relação ao destinatário.
+Todas as cópias são incluídas no cabeçalho Cc e no envelope SMTP antes de DATA;
+recusa de qualquer destinatário impede o envio da mensagem.

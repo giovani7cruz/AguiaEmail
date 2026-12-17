@@ -32,14 +32,23 @@ begin
   begin L.Add(EncodeBase64(Copy(Dados,P,57))); Inc(P,57); end;
   L.Add('');
 end;
-procedure Montar(L: TStrings; const T: TEmailTrabalho; const A: TEmailAnexos);
-var G: TGUID; Limite, Alternativa, Pdf: string;
+procedure Montar(L, Copias: TStrings; const T: TEmailTrabalho; const A: TEmailAnexos);
+var G: TGUID; Limite, Alternativa, Pdf: string; I: Integer;
 begin
   CreateGUID(G); Limite := 'aguia'+StringReplace(Copy(GUIDToString(G),2,36),'-','',[rfReplaceAll]);
   Alternativa := Limite+'alt';
   if T.Nome<>'' then begin CabecalhoUtf8(L,'From',T.Nome); L.Add(' <'+T.Remetente+'>'); end
   else L.Add('From: '+T.Remetente);
   L.Add('To: '+T.Destinatario);
+  if Copias.Count > 0 then
+  begin
+    L.Add('Cc: '+Copias[0]);
+    for I := 1 to Copias.Count - 1 do
+    begin
+      L[L.Count-1] := L[L.Count-1]+',';
+      L.Add(' '+Copias[I]);
+    end;
+  end;
   if T.ReplyTo<>'' then L.Add('Reply-To: '+T.ReplyTo);
   CabecalhoUtf8(L,'Subject',T.Assunto);
   L.Add('Date: '+Rfc822DateTime(Now)); L.Add('Message-ID: '+IdMensagem(T));
@@ -64,12 +73,14 @@ end;
 
 procedure Enviar(const T: TEmailTrabalho; const A: TEmailAnexos; const C: TEmailConfig;
   AntesDosDados: TAntesDosDados; out Enviando: Boolean);
-var SMTP: TSMTPSend; Linhas: TStringList; Resposta: string;
+var SMTP: TSMTPSend; Linhas, Copias: TStringList; Resposta: string; I: Integer;
 begin
   Enviando := False; ConferirTrabalho(T);
   SMTP := TSMTPSend.Create; Linhas := TStringList.Create;
+  Copias := nil;
   try
-    Montar(Linhas,T,A);
+    Copias := ListaCopias(T);
+    Montar(Linhas,Copias,T,A);
     SMTP.TargetHost := T.Host; SMTP.TargetPort := IntToStr(T.Porta);
     SMTP.Timeout := C.Timeout; SMTP.Sock.ConnectionTimeout := C.Timeout;
     SMTP.FullSSL := T.SSL; SMTP.AutoTLS := not T.SSL;
@@ -84,6 +95,8 @@ begin
     if Copy(Resposta,1,3)<>'235' then raise EEmail.Create('O provedor recusou a autenticacao SMTP. Confira a conta no Aguia.');
     if not SMTP.MailFrom(T.Remetente,0) then raise EEmail.Create('O provedor recusou o remetente.');
     if not SMTP.MailTo(T.Destinatario) then raise EEmail.Create('O provedor recusou o destinatario.');
+    for I := 0 to Copias.Count - 1 do
+      if not SMTP.MailTo(Copias[I]) then raise EEmail.Create('O provedor recusou uma copia.');
     if not AntesDosDados(T) then raise EEmail.Create('O trabalho mudou de processador; envio interrompido.');
     Enviando := True;
     if not SMTP.MailData(Linhas) then
@@ -94,6 +107,6 @@ begin
     end;
     { Aceite ao DATA e definitivo; uma falha no QUIT nao provoca reenvio. }
     try SMTP.Logout; except end;
-  finally Linhas.Free; SMTP.Free; end;
+  finally Copias.Free; Linhas.Free; SMTP.Free; end;
 end;
 end.
